@@ -1,6 +1,8 @@
 
 const Parcel = require("../models/Parcel");
 const Hub = require("../models/Hub");
+const Customer = require("../models/Customer");
+const parcelEvents = require("../events/parcelEvents");
 
 // Calculate parcel charge
 const calculateCharge = (weightKg, serviceType) => {
@@ -15,10 +17,10 @@ const calculateCharge = (weightKg, serviceType) => {
 
 // Generate tracking ID
 const generateTrackingId = () => {
-  return "SP" + Date.now();
+  return "SP" + Date.now() + Math.floor(Math.random() * 1000);
 };
 
-// 1. Book a new parcel
+// 1. Create / Book Parcel
 const createParcel = async (req, res, next) => {
   try {
     const {
@@ -28,7 +30,7 @@ const createParcel = async (req, res, next) => {
       serviceType
     } = req.body;
 
-    // Check origin hub
+    // Validate origin hub
     const hub = await Hub.findById(originHubId);
 
     if (!hub) {
@@ -46,18 +48,41 @@ const createParcel = async (req, res, next) => {
     }
 
     // Calculate charge on server
-    const charge = calculateCharge(weightKg, serviceType);
+    const charge = calculateCharge(
+      weightKg,
+      serviceType || "standard"
+    );
 
+    // Create parcel
     const parcel = await Parcel.create({
       trackingId: generateTrackingId(),
       customerId: req.user.id,
       originHubId,
       destinationCity,
       weightKg,
-      serviceType,
+      serviceType: serviceType || "standard",
       charge,
       status: "booked"
     });
+
+    // Send notification asynchronously
+    Customer.findById(req.user.id)
+      .select("email")
+      .then(customer => {
+        if (customer) {
+          parcelEvents.emit("parcel-booked", {
+            trackingId: parcel.trackingId,
+            destinationCity: parcel.destinationCity,
+            email: customer.email
+          });
+        }
+      })
+      .catch(error => {
+        console.error(
+          "[NOTIFY] Customer lookup failed:",
+          error.message
+        );
+      });
 
     return res.status(201).json({
       success: true,
@@ -79,7 +104,7 @@ const getMyParcels = async (req, res, next) => {
       .sort({ createdAt: -1 })
       .populate("originHubId", "name city");
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       parcels
     });
@@ -89,7 +114,7 @@ const getMyParcels = async (req, res, next) => {
   }
 };
 
-// 3. Cancel a parcel
+// 3. Cancel parcel
 const cancelParcel = async (req, res, next) => {
   try {
     const parcel = await Parcel.findById(req.params.id);
@@ -101,7 +126,7 @@ const cancelParcel = async (req, res, next) => {
       });
     }
 
-    // Only the owner can cancel
+    // Check parcel owner
     if (parcel.customerId.toString() !== req.user.id) {
       return res.status(403).json({
         success: false,
@@ -109,6 +134,7 @@ const cancelParcel = async (req, res, next) => {
       });
     }
 
+    // Only booked parcels can be cancelled
     if (parcel.status !== "booked") {
       return res.status(400).json({
         success: false,
@@ -119,7 +145,7 @@ const cancelParcel = async (req, res, next) => {
     parcel.status = "cancelled";
     await parcel.save();
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: "Parcel cancelled successfully",
       parcel
@@ -130,7 +156,7 @@ const cancelParcel = async (req, res, next) => {
   }
 };
 
-// 4. Update parcel status (Agent)
+// 4. Update parcel status by agent
 const updateParcelStatus = async (req, res, next) => {
   try {
     const { status } = req.body;
@@ -144,8 +170,9 @@ const updateParcelStatus = async (req, res, next) => {
       });
     }
 
+    // Allowed forward transitions
     const transitions = {
-      booked: "in-transit",
+      "booked": "in-transit",
       "in-transit": "out-for-delivery",
       "out-for-delivery": "delivered"
     };
@@ -160,7 +187,7 @@ const updateParcelStatus = async (req, res, next) => {
     parcel.status = status;
     await parcel.save();
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: "Parcel status updated successfully",
       parcel
@@ -171,6 +198,7 @@ const updateParcelStatus = async (req, res, next) => {
   }
 };
 
+// Export all controllers
 module.exports = {
   createParcel,
   getMyParcels,

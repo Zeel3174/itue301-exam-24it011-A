@@ -1,6 +1,6 @@
 
 require("dotenv").config();
-
+require("./listeners/notificationListener");
 const express = require("express");
 const cors = require("cors");
 

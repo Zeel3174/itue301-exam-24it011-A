@@ -1,22 +1,37 @@
 
 const express = require("express");
-const mongoose = require("mongoose");
+const router = express.Router();
 
 const Hub = require("../models/Hub");
+const cache = require("../config/cache");
 const authGuard = require("../middleware/authGuard");
 const authorize = require("../middleware/authorize");
 
-const router = express.Router();
-
-// Get all hubs
+// GET all hubs with caching
 router.get("/", async (req, res, next) => {
   try {
+    const cachedHubs = cache.get("hubs:all");
+
+    if (cachedHubs) {
+      res.set("X-Cache", "HIT");
+
+      return res.json({
+        success: true,
+        hubs: cachedHubs
+      });
+    }
+
     const hubs = await Hub.find();
 
-    res.status(200).json({
+    cache.set("hubs:all", hubs);
+
+    res.set("X-Cache", "MISS");
+
+    res.json({
       success: true,
       hubs
     });
+
   } catch (error) {
     next(error);
   }
@@ -25,27 +40,7 @@ router.get("/", async (req, res, next) => {
 // Agent updates hub operational status
 router.patch("/:id", authGuard, authorize("agent"), async (req, res, next) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid hub ID"
-      });
-    }
-
-    const { isOperational } = req.body;
-
-    if (typeof isOperational !== "boolean") {
-      return res.status(400).json({
-        success: false,
-        message: "isOperational must be true or false"
-      });
-    }
-
-    const hub = await Hub.findByIdAndUpdate(
-      req.params.id,
-      { isOperational },
-      { new: true, runValidators: true }
-    );
+    const hub = await Hub.findById(req.params.id);
 
     if (!hub) {
       return res.status(404).json({
@@ -54,10 +49,19 @@ router.patch("/:id", authGuard, authorize("agent"), async (req, res, next) => {
       });
     }
 
-    res.status(200).json({
+    hub.isOperational = !hub.isOperational;
+
+    await hub.save();
+
+    // Remove old cached hub data
+    cache.del("hubs:all");
+
+    res.json({
       success: true,
+      message: "Hub status updated",
       hub
     });
+
   } catch (error) {
     next(error);
   }
