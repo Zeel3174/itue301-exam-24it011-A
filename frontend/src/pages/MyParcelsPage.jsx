@@ -1,51 +1,86 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import ParcelCard from "../components/ParcelCard";
+import { useAuth } from "../context/AuthContext";
+import { apiRequest } from "../services/api";
 
 function MyParcelsPage() {
+  const [parcels, setParcels] = useState([]);
   const [filter, setFilter] = useState("all");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  const [parcels, setParcels] = useState([
-    {
-      trackingId: "SP101",
-      destinationCity: "Surat",
-      weightKg: 2,
-      serviceType: "express",
-      status: "booked",
-      charge: 135
-    },
-    {
-      trackingId: "SP102",
-      destinationCity: "Mumbai",
-      weightKg: 3,
-      serviceType: "standard",
-      status: "in-transit",
-      charge: 110
-    },
-    {
-      trackingId: "SP103",
-      destinationCity: "Ahmedabad",
-      weightKg: 1,
-      serviceType: "standard",
-      status: "delivered",
-      charge: 70
+  const { token, logout } = useAuth();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    async function fetchParcels() {
+      try {
+        setLoading(true);
+        setError("");
+
+        const data = await apiRequest("/api/v1/parcels/my", {
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        });
+
+        setParcels(data.parcels || data.data || []);
+      } catch (err) {
+        if (err.status === 401) {
+          logout();
+          navigate("/", { replace: true });
+          return;
+        }
+
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
     }
-  ]);
 
-  function cancelParcel(trackingId) {
-    setParcels(
-      parcels.map((parcel) =>
-        parcel.trackingId === trackingId
-          ? { ...parcel, status: "cancelled" }
-          : parcel
-      )
+    fetchParcels();
+  }, [token]);
+
+  async function cancelParcel(trackingId) {
+    const parcel = parcels.find(
+      (p) => p.trackingId === trackingId
     );
+
+    if (!parcel) return;
+
+    try {
+      await apiRequest(
+        `/api/v1/parcels/${parcel._id}/cancel`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        }
+      );
+
+      setParcels((oldParcels) =>
+        oldParcels.map((p) =>
+          p.trackingId === trackingId
+            ? { ...p, status: "cancelled" }
+            : p
+        )
+      );
+    } catch (err) {
+      alert(err.message);
+    }
   }
 
   const filteredParcels =
     filter === "all"
       ? parcels
-      : parcels.filter((parcel) => parcel.status === filter);
+      : parcels.filter((p) => p.status === filter);
+
+  if (loading) return <h2>Loading parcels...</h2>;
+
+  if (error) return <p>Error: {error}</p>;
 
   return (
     <div className="page-container">
@@ -60,19 +95,18 @@ function MyParcelsPage() {
         <option value="all">All Parcels</option>
         <option value="booked">Booked</option>
         <option value="in-transit">In Transit</option>
+        <option value="out-for-delivery">Out for Delivery</option>
         <option value="delivered">Delivered</option>
         <option value="cancelled">Cancelled</option>
       </select>
 
-      <div className="parcel-list">
-        {filteredParcels.map((parcel) => (
-          <ParcelCard
-            key={parcel.trackingId}
-            {...parcel}
-            onCancel={cancelParcel}
-          />
-        ))}
-      </div>
+      {filteredParcels.map((parcel) => (
+        <ParcelCard
+          key={parcel._id}
+          {...parcel}
+          onCancel={cancelParcel}
+        />
+      ))}
 
       {filteredParcels.length === 0 && (
         <p>No parcels found.</p>

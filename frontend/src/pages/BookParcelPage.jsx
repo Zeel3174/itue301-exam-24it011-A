@@ -1,13 +1,20 @@
 
 import { useState } from "react";
+import { useAuth } from "../context/AuthContext";
+import { apiRequest } from "../services/api";
 
 function BookParcelPage() {
+  const { token } = useAuth();
+
   const [originHubId, setOriginHubId] = useState("");
   const [destinationCity, setDestinationCity] = useState("");
   const [weightKg, setWeightKg] = useState("");
   const [serviceType, setServiceType] = useState("standard");
 
-  // Calculate estimated charge during render.
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState("");
+  const [trackingId, setTrackingId] = useState("");
+
   const weight = Number(weightKg) || 0;
 
   const estimatedCharge = Math.round(
@@ -15,9 +22,42 @@ function BookParcelPage() {
     (serviceType === "express" ? 1.5 : 1)
   );
 
-  function handleSubmit(e) {
+  async function handleSubmit(e) {
     e.preventDefault();
-    alert("Booking form submitted! Backend booking will be added in Task 2.");
+
+    try {
+      setLoading(true);
+      setMessage("");
+      setTrackingId("");
+
+      const result = await apiRequest("/api/v1/parcels", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          originHubId,
+          destinationCity,
+          weightKg: Number(weightKg),
+          serviceType
+        })
+      });
+
+      const parcel = result.parcel || result.data || result;
+
+      setTrackingId(parcel.trackingId || "");
+      setMessage("Parcel booked successfully!");
+
+      setOriginHubId("");
+      setDestinationCity("");
+      setWeightKg("");
+      setServiceType("standard");
+
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -25,17 +65,13 @@ function BookParcelPage() {
       <h2>Book Your Parcel</h2>
 
       <form onSubmit={handleSubmit}>
-        <label>Origin Hub</label>
-        <select
+        <label>Origin Hub ID</label>
+        <input
           value={originHubId}
           onChange={(e) => setOriginHubId(e.target.value)}
+          placeholder="Enter valid hub ID"
           required
-        >
-          <option value="">Select Hub</option>
-          <option value="hub1">Ahmedabad</option>
-          <option value="hub2">Surat</option>
-          <option value="hub3">Vadodara</option>
-        </select>
+        />
 
         <label>Destination City</label>
         <input
@@ -67,8 +103,16 @@ function BookParcelPage() {
 
         <h3>Estimated Charge: ₹{estimatedCharge}</h3>
 
-        <button type="submit">Book Parcel</button>
+        <button type="submit" disabled={loading}>
+          {loading ? "Booking..." : "Book Parcel"}
+        </button>
       </form>
+
+      {message && <p>{message}</p>}
+
+      {trackingId && (
+        <h3>Your Tracking ID: {trackingId}</h3>
+      )}
     </div>
   );
 }
